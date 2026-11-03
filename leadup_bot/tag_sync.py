@@ -1,12 +1,14 @@
-"""Синхронизация пользовательских тегов «Грейд I–IV» в рабочем чате.
+"""Синхронизация тегов в рабочем чате: бот ставит только тег, купленный и надетый в Лавке CRM.
 
 Тег ставится в чате команды оператора (группа в его карточке), а если у группы своего чата нет —
 в общем чате отдела (см. chats.py). Перевели в другую команду — тег в прежнем чате снимается.
 
-Источник правды — число ДОВЕДЁННЫХ лидов оператора за сегодня (APP_TIMEZONE) в MetricsCache.
+Источник правды — telegram_shop_tags в базе. Нет купленного тега — бот тег не трогает: снимает только
+то, что поставил сам (снятый в Лавке тег и прежние теги «Грейд I–IV»), а тег, поставленный человеком
+в чате, оставляет. Поздравления и уведомления о грейдах к тегам не относятся и работают как раньше.
 Состояние «какой тег уже стоит» хранится в operator_telegram.tag_synced, поэтому после
 рестарта бот не дёргает Telegram зря, а сверка (reconcile) догоняет всё пропущенное:
-новый день, простой ночью, редеплой, вход человека в чат, временные ошибки API.
+простой ночью, редеплой, вход человека в чат, временные ошибки API.
 
 Идемпотентность: если в базе записан тот же тег, что положен сейчас, и человек в чате —
 запросов к Telegram нет вовсе. Раз в TAG_VERIFY_SECONDS теги перепроверяются getChatMember.
@@ -21,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone, tzinfo
 from typing import Any, Protocol
 
-from .grades import grade_tag, local_today, tag_slug
+from .grades import GRADE_TAGS, local_today, tag_slug
 from .metrics import MetricsCache
 from .models import Operator, PendingUnlink, TelegramLink
 from .tags import (
@@ -49,6 +51,7 @@ class LinkStore(Protocol):
     async def finish_unlink(self, unlink_id: int, result: str) -> None: ...
     async def get_state(self, key: str) -> str | None: ...
     async def set_state(self, key: str, value: str) -> None: ...
+    async def load_shop_tags(self) -> dict[str, str]: ...
 
 
 @dataclass(slots=True)
@@ -89,6 +92,7 @@ class TagSync:
         clock: Callable[[], float] | None = None,
         on_rights_problem: Callable[[str, int], Awaitable[None]] | None = None,
         pause: float = RECONCILE_PAUSE,
+        tag_for: Callable[[str], str] | None = None,
     ) -> None:
         self.store = store
         self.api = api
@@ -102,6 +106,8 @@ class TagSync:
         self.on_rights_problem = on_rights_problem
         self.pause = pause
         self.links: dict[str, TelegramLink] = {}
+        self.shop_tags: dict[str, str] = {}  # operator_id → тег, надетый в Лавке
+        self._tag_for = tag_for or (lambda operator_id: self.shop_tags.get(operator_id, ""))
         self._locks: dict[str, asyncio.Lock] = {}
         self._rights: dict[int, tuple[str, float]] = {}  # chat_id → (status, checked_at)
         self._reconcile_lock = asyncio.Lock()
@@ -113,16 +119,34 @@ class TagSync:
     async def load(self) -> None:
         links = await self.store.load_links()
         self.links = {x.operator_id: x for x in links}
+        await self.refresh_shop_tags()
+
+    async def refresh_shop_tags(self) -> list[str]:
+        """Перечитать теги из Лавки; вернуть операторов, у которых тег поменялся.
+        База недоступна — оставляем прежние: сбой не должен снимать купленные теги."""
+        try:
+            tags = await self.store.load_shop_tags()
+        except Exception:
+            log.exception("telegram.tag.shop_load_failed")
+            return []
+        changed = [op for op in set(tags) | set(self.shop_tags) if tags.get(op) != self.shop_tags.get(op)]
+        self.shop_tags = tags
+        return changed
 
     def by_telegram_id(self, telegram_user_id: int) -> TelegramLink | None:
         return next((x for x in self.links.values() if x.telegram_user_id == telegram_user_id), None)
 
     def desired_tag(self, operator_id: str) -> str:
-        """Тег, который должен стоять прямо сейчас. Удалённой/уволенной карточке — никакого."""
+        """Тег, который должен стоять прямо сейчас: надетый в Лавке. Удалённой/уволенной карточке — никакого."""
         op = self.operators().get(operator_id)
         if not op or op.deleted_at or op.status == "fired":
             return ""
-        return grade_tag(self.cache.op_day_count(operator_id, self.today()))
+        return self._tag_for(operator_id)
+
+    @staticmethod
+    def _ours(tag: str | None, link: TelegramLink) -> bool:
+        """Этот тег поставил бот: записан как наш или это прежний тег грейда. Остальные ставил человек, их не трогаем."""
+        return bool(tag) and (tag == link.tag_synced or tag in GRADE_TAGS.values())
 
     def _lock(self, operator_id: str) -> asyncio.Lock:
         return self._locks.setdefault(operator_id, asyncio.Lock())
@@ -245,7 +269,8 @@ class TagSync:
                 log.info("telegram.tag.skipped operator_id=%s reason=chat_admin", link.operator_id)
                 return "skipped:admin"
             before = member.tag
-            if member.tag == desired:
+            if member.tag == desired or (not desired and not self._ours(member.tag, link)):
+                # тег уже верный, либо ставить нечего, а в чате тег самого человека: его не трогаем
                 await self._save(link, chat_status="member", tag_synced=desired, tag_chat_id=chat_id, last_error=None)
                 return "unchanged"
 

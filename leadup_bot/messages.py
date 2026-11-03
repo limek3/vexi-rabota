@@ -221,6 +221,7 @@ def link_success(name: str, tag: str, note: str = "") -> str:
         f"{e(name)}\n\n"
         "<blockquote>Аккаунт успешно связан с LEADUP\n"
         f"Текущий тег: {e(tag)}</blockquote>"
+        f"{'' if tag != '—' else chr(10) * 2 + 'Тег можно купить за искры в Лавке LEADUP: он сразу появится здесь в чате.'}"
         f"{extra}"
     )
 

@@ -55,6 +55,7 @@ class FakeStore:
         self.unlinks: list[PendingUnlink] = []
         self.finished: dict[int, str] = {}
         self.chat_id: int | None = CHAT
+        self.shop_tags: dict[str, str] = {}
 
     async def load_links(self) -> list[TelegramLink]:
         # копии, как из базы: TagSync не должен зависеть от общих объектов
@@ -79,6 +80,9 @@ class FakeStore:
 
     async def set_state(self, key: str, value: str) -> None:
         self.state[key] = value
+
+    async def load_shop_tags(self) -> dict[str, str]:
+        return dict(self.shop_tags)
 
     async def get_chat_id(self) -> int | None:
         return self.chat_id
@@ -156,9 +160,12 @@ def make_sync(store: FakeStore, tg: FakeTelegram, cache: MetricsCache, ops: dict
         if alerts is not None:
             alerts.append(status)
 
+    # механика синхронизации не зависит от того, откуда тег: эти тесты гоняют её на прежних тегах грейдов.
+    # Настоящие теги из Лавки и «не трогать чужое» — в test_shop_tags.py
     return TagSync(
         store, tg, cache, lambda: ops, lambda _op: store.get_chat_id(), MSK,
         now=clock, clock=lambda: clock.t, on_rights_problem=on_problem, pause=0,
+        tag_for=lambda op_id: grade_tag(cache.op_day_count(op_id, local_today(MSK, clock.now))),
     )
 
 

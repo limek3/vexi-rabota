@@ -248,6 +248,14 @@ class SupabaseDB:
         )
         return [TelegramLink.from_row(r) for r in rows]
 
+    async def load_shop_tags(self) -> dict[str, str]:
+        """Теги, надетые в Лавке CRM: operator_id → текст. Миграции ещё нет — пусто, бот теги не ставит."""
+        r = await self.client.post(f"{self.base}/rpc/telegram_shop_tags", json={})
+        if r.status_code == 404:
+            return {}
+        r.raise_for_status()
+        return {str(x["operator_id"]): str(x["tag"]) for x in r.json()}
+
     async def update_link_state(self, operator_id: str, telegram_user_id: int, fields: dict[str, Any]) -> None:
         """Состояние тега в строке привязки. Фильтр по telegram_user_id: если человек за это время
         отвязался или переподключил другой Telegram, чужую строку не трогаем."""

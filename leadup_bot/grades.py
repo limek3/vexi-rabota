@@ -6,7 +6,7 @@ from datetime import datetime, tzinfo
 # Пороги те же, что у поздравлений в events.py: 6 → II, 8 → III, 11 → IV.
 GRADE_THRESHOLDS: tuple[tuple[int, int], ...] = ((11, 4), (8, 3), (6, 2))
 
-# Пользовательский тег участника в рабочем чате. Telegram: до 16 символов, без эмодзи.
+# Прежние теги грейдов. Бот их больше не ставит (теги теперь покупают в Лавке CRM), но снимает там, где они остались.
 GRADE_TAGS: dict[int, str] = {1: "Грейд I", 2: "Грейд II", 3: "Грейд III", 4: "Грейд IV"}
 TAG_SLUGS: dict[str, str] = {tag: f"grade{n}" for n, tag in GRADE_TAGS.items()}
 

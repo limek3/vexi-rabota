@@ -652,6 +652,9 @@ class LeadupBot:
                             await self.tag_sync.reconcile_all("enabled", verify=True)
                     continue
                 sync = self.tag_sync
+                # купили, сняли или сменили тег в Лавке: ставим сразу, сверки не ждём
+                for operator_id in await sync.refresh_shop_tags():
+                    await sync.sync_operator(operator_id, reason="shop")
                 if now - last_links >= self.cfg.reference_refresh:
                     await sync.load()  # отвязки и переподключения из CRM
                     await sync.process_unlinks()
