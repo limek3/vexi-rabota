@@ -64,7 +64,7 @@ def test_tomorrow_only_real_shifts():
 def test_weekend_has_no_day_plan():
     s = build_summary("2026-09-26", leads("d", 4, day="2026-09-26"), [DayShift("2026-09-26", "d", 12, "work")], OPS, GROUPS, {}, SETTINGS)
     assert s.day_plan == 0
-    assert "Лиды: <b>4</b>\n" in render(s)  # в выходной — без «при плане»
+    assert "Скушал лидов: <b>4</b>\n" in render(s)  # в выходной — без «при плане»
 
 
 def test_quiet_day():
@@ -77,8 +77,8 @@ def test_render_marks_and_escapes():
     s = build_summary(DAY, leads("x", 9), [DayShift(DAY, "x", 8, "work")], evil, GROUPS, {}, SETTINGS)
     text = render(s)
     assert "&lt;b&gt;Хакер&lt;/b&gt;" in text
-    assert "Лиды: <b>9</b> при плане 7 — <b>132%</b> ✅" in text
-    assert "🏆 Лучший оператор: <b>&lt;b&gt;Хакер&lt;/b&gt; И.</b>" in text
+    assert "Скушал лидов: <b>9</b> при плане 7 — <b>132%</b> ✅" in text
+    assert "🏆 Лучше всех кормит: <b>&lt;b&gt;Хакер&lt;/b&gt; И.</b>" in text
 
 
 def test_short_name_and_bar():
@@ -90,20 +90,20 @@ def test_short_name_and_bar():
 
 def test_render_format():
     text = render(summary())
-    assert text.startswith("📊 <b>Итоги дня · пт, 25 сентября</b>\nГруппа 1\n")
+    assert text.startswith("🐲 <b>Итоги дня · пт, 25 сентября</b>\nГруппа 1\n")
     assert "⏳ Ещё на проверке: 1 лид" in text
-    assert "🏆 Лучший оператор: <b>Комиссарова В.</b> — 8 лидов за 7,5 ч" in text
+    assert "🏆 Лучше всех кормит: <b>Комиссарова В.</b> — 8 лидов за 7,5 ч" in text
     assert "🥈 Шумаков И. — 5 лидов за 10 ч" in text
-    assert "⚠️ <b>Без лидов:</b> Ализаде Р. — 6 ч на смене" in text
+    assert "🥣 <b>Сегодня пока без лидов:</b> Ализаде Р. — 6 ч на смене" in text
     assert "📅 <b>Неделя</b> (21–27.09):" in text
-    assert "Завтра на смене: Диникаев А. (12 ч)" in text
+    assert "Завтра меня будут кормить: Диникаев А. (12 ч)" in text
 
 
 def test_top_three_places():
     s = summary(extra_leads=leads("a", 3))
     assert [x.op.id for x in s.top] == ["k", "s", "a"]
     text = render(s)
-    assert "🏆 Лучший оператор: <b>Комиссарова В.</b>" in text
+    assert "🏆 Лучше всех кормит: <b>Комиссарова В.</b>" in text
     assert "🥈 Шумаков И. — 5 лидов за 10 ч" in text
     assert "🥉 Ализаде Р. — 3 лида за 6 ч" in text
 
@@ -137,7 +137,7 @@ def test_supervisors_not_in_day_summary():
 
 def test_plan_missed_is_marked():
     s = build_summary(DAY, leads("k", 3), [DayShift(DAY, "k", 8, "work")], OPS, GROUPS, {}, SETTINGS)
-    assert "Лиды: <b>3</b> при плане 7 — <b>44%</b> ⚠️" in render(s)
+    assert "Скушал лидов: <b>3</b> при плане 7 — <b>44%</b> 🥺" in render(s)
 
 
 def test_fired_not_on_shift_after_fire_date():

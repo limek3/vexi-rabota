@@ -3,6 +3,7 @@ from __future__ import annotations
 import calendar
 import html
 import math
+import random
 from datetime import date
 
 
@@ -37,7 +38,14 @@ def plural_leads(value: int) -> str:
     return "лидов"
 
 
-# Оформление уведомлений везде одно: жирный — только заголовок, текст и цитата — обычным шрифтом.
+# Уведомления пишет ЛидЗилла, питомец отдела: он кушает одобренные лиды и говорит о себе сам.
+# Он милый и добрый: как и в CRM (lib/crm/pet.ts), хвалит по имени и никого не ругает.
+# Факты и ставки остаются точными и неизменными, милая фраза всегда отдельно.
+# Оформление везде одно: жирный — только заголовок, текст и цитата — обычным шрифтом.
+
+def _say(*lines: str) -> str:
+    return random.choice(lines)
+
 
 # Ставка ступени (₽/ч, ₽ за лид) и порог в доведённых лидах за смену.
 GRADE_RATES: dict[str, tuple[int, int]] = {"II": (230, 75), "III": (240, 80), "IV": (260, 90)}
@@ -57,22 +65,25 @@ def grade(name: str, count: int, who: str | None = None) -> str:
     # может пройти Грейд II -> III -> IV.
     who = who or e(name)
     if count == 6:
+        voice = _say("Как вкусно! Спасибо тебе 💚", "Первая порция зашла отлично, я уже виляю хвостиком.", "Чувствую, сегодня я наемся. Ты чудо!")
         return (
-            "🚀 <b>НОВЫЙ ГРЕЙД</b>\n\n"
-            f"6 лидов. {who} переходит на Грейд II.\n\n"
+            "🍪 <b>Новый Грейд II, ням!</b>\n\n"
+            f"6 лидов. {who} переходит на Грейд II.\n{voice}\n\n"
             f"<blockquote>{rate_line('II')}\n"
             "До следующей ступени: 2 лида</blockquote>"
         )
     if count == 8:
+        voice = _say("Можно ещё кусочек? Ну пожалуйста!", "С хрустящей корочкой, как я люблю!", "Я так рад, что крылышки сами хлопают.")
         return (
-            "🔥 <b>НОВЫЙ ГРЕЙД</b>\n\n"
-            f"8 лидов. {who} переходит на Грейд III.\n\n"
+            "🍩 <b>Новый Грейд III, добавочка!</b>\n\n"
+            f"8 лидов. {who} переходит на Грейд III.\n{voice}\n\n"
             f"<blockquote>{rate_line('III')}\n"
             "До следующей ступени: 3 лида</blockquote>"
         )
+    voice = _say("Лежу кругленький и счастливый.", "Я кругленький, и это твоя заслуга 💚", "Всё-всё, больше не могу… хотя ещё один лидик влезет.")
     return (
-        "🏆 <b>МАКСИМАЛЬНЫЙ ГРЕЙД</b>\n\n"
-        f"11 лидов. {who} переходит на Грейд IV.\n\n"
+        "👑 <b>Максимальный Грейд, я наелся!</b>\n\n"
+        f"11 лидов. {who} переходит на Грейд IV.\n{voice}\n\n"
         f"<blockquote>{rate_line('IV')}\n"
         "Максимальная ступень на сегодня достигнута.</blockquote>"
     )
@@ -81,45 +92,50 @@ def grade(name: str, count: int, who: str | None = None) -> str:
 def grade_soon(name: str, count: int, who: str | None = None) -> str:
     """За один доведённый лид до новой ступени: 5, 7 или 10 лидов."""
     grade_no = GRADE_SOON[count]
+    voice = _say("Я уже приготовил салфеточку!", "Слышишь? Это урчит мой животик.", "Один кусочек, и будет праздник!", "Держу за тебя лапки.")
     return (
-        f"⏳ <b>ЕЩЁ 1 ЛИД ДО ГРЕЙДА {grade_no}</b>\n\n"
-        f"{count} {plural_leads(count)}. {who or e(name)} — ещё 1 лид, и откроется Грейд {grade_no}.\n\n"
+        f"🐲 <b>Ещё 1 лид до Грейда {grade_no}</b>\n\n"
+        f"{count} {plural_leads(count)}. {who or e(name)} — ещё 1 лид, и откроется Грейд {grade_no}.\n{voice}\n\n"
         f"<blockquote>{rate_line(grade_no)}\n"
         f"Ставка за смену и бонус за каждый лид — с {GRADE_AT[grade_no]}-го лида</blockquote>"
     )
 
 
 def personal_record(name: str, current: int, previous: int, who: str | None = None) -> str:
+    voice = _say("Я тобой очень горжусь!", "Записал в свой дневничок и обвёл сердечком.", "Обнимаю лапками, это было чудесно.")
     return (
-        "🏆 <b>ЛИЧНЫЙ РЕКОРД</b>\n\n"
-        f"{who or e(name)} — новый личный рекорд: {current} {plural_leads(current)} за смену.\n\n"
+        "🏆 <b>Личный рекорд, так вкусно ещё не было!</b>\n\n"
+        f"{who or e(name)} — новый личный рекорд: {current} {plural_leads(current)} за смену.\n{voice}\n\n"
         f"<blockquote>Предыдущий рекорд: {previous}\nНовый рекорд: {current}</blockquote>"
     )
 
 
 def daily_plan(name: str, fact: int, daily_plan_value: float, who: str | None = None) -> str:
     target = math.ceil(daily_plan_value - 1e-9)
+    voice = _say("Ням! Спасибо 💚", "Животик довольный, а я вместе с ним.", "Ты молодец, я это сразу почувствовал!")
     return (
-        "✅ <b>ПЛАН ДНЯ ЗАКРЫТ</b>\n\n"
-        f"{who or e(name)} закрывает дневной план.\n\n"
+        "✅ <b>План дня закрыт, мисочка полная</b>\n\n"
+        f"{who or e(name)} закрывает дневной план.\n{voice}\n\n"
         f"<blockquote>Результат: {fact} / {target} {plural_leads(target)}</blockquote>"
     )
 
 
 def group_day_plan(group_name: str, fact: int, plan: float) -> str:
     target = math.ceil(plan - 1e-9)
+    voice = _say("Вы лучшие! Я это чувствую животиком.", "Всю группу обнимаю лапками.", "Какой вкусный сегодня день!")
     return (
-        "✅ <b>ГРУППА ЗАКРЫЛА ПЛАН ДНЯ</b>\n\n"
-        f"Группа «{e(group_name)}» выполнила дневной план.\n\n"
+        "✅ <b>Группа закрыла план дня, я сыт</b>\n\n"
+        f"Группа «{e(group_name)}» выполнила дневной план.\n{voice}\n\n"
         f"<blockquote>Результат: {fact} / {target} {plural_leads(target)}</blockquote>"
     )
 
 
 def team_day_plan(company: str, fact: int, plan: float) -> str:
     target = math.ceil(plan - 1e-9)
+    voice = _say("Сытый, довольный и немножко кругленький.", "Ик! Простите, это от счастья.", "Всех-всех обнимаю лапками 💚")
     return (
-        "🏁 <b>ПЛАН ДНЯ ОТДЕЛА ВЫПОЛНЕН</b>\n\n"
-        f"{e(company)} закрывает дневной план.\n\n"
+        "🏁 <b>План дня отдела выполнен, я сыт!</b>\n\n"
+        f"{e(company)} закрывает дневной план.\n{voice}\n\n"
         f"<blockquote>Результат: {fact} / {target} {plural_leads(target)}</blockquote>"
     )
 
@@ -135,10 +151,11 @@ def _month_left(day: str) -> tuple[bool, str]:
 def operator_month_plan(name: str, fact: int, plan: float, day: str, who: str | None = None) -> str:
     target = math.ceil(plan - 1e-9)
     early, extra = _month_left(day)
-    title = "⚡ <b>ПЛАН ВЫПОЛНЕН ДОСРОЧНО</b>" if early else "🎯 <b>ПЛАН МЕСЯЦА ВЫПОЛНЕН</b>"
+    title = "⚡ <b>План выполнен досрочно, вот это аппетит!</b>" if early else "🎯 <b>План месяца выполнен, ням!</b>"
+    voice = _say("Ты мой герой!", "Спасибо от всего моего животика.", "Делюсь с тобой печенькой. Честно-честно!")
     return (
         f"{title}\n\n"
-        f"{who or e(name)} выходит на 100% месячного плана.\n\n"
+        f"{who or e(name)} выходит на 100% месячного плана.\n{voice}\n\n"
         f"<blockquote>Факт: {fact}\nПлан: {target}{extra}</blockquote>"
     )
 
@@ -146,10 +163,11 @@ def operator_month_plan(name: str, fact: int, plan: float, day: str, who: str | 
 def group_month_plan(group_name: str, fact: int, plan: float, day: str) -> str:
     target = math.ceil(plan - 1e-9)
     early, extra = _month_left(day)
-    title = "⚡ <b>ГРУППА ЗАКРЫЛА ПЛАН ДОСРОЧНО</b>" if early else "🎯 <b>ПЛАН ГРУППЫ ВЫПОЛНЕН</b>"
+    title = "⚡ <b>Группа закрыла план досрочно, какой пир!</b>" if early else "🎯 <b>План группы выполнен, какой пир!</b>"
+    voice = _say("Целый месяц вкуснятины. Спасибо вам!", "Поднимаю за вас пончик!", "Обнимаю всю группу лапками 💚")
     return (
         f"{title}\n\n"
-        f"Группа «{e(group_name)}» вышла на 100% месячного плана.\n\n"
+        f"Группа «{e(group_name)}» вышла на 100% месячного плана.\n{voice}\n\n"
         f"<blockquote>Факт: {fact}\nПлан: {target}{extra}</blockquote>"
     )
 
@@ -157,26 +175,29 @@ def group_month_plan(group_name: str, fact: int, plan: float, day: str) -> str:
 def team_month_plan(company: str, fact: int, plan: float, day: str) -> str:
     target = math.ceil(plan - 1e-9)
     early, extra = _month_left(day)
-    title = "🚀 <b>ПЛАН ОТДЕЛА ЗАКРЫТ ДОСРОЧНО</b>" if early else "🎯 <b>ПЛАН ОТДЕЛА ВЫПОЛНЕН</b>"
+    title = "🐲 <b>План отдела закрыт досрочно, я теперь Легенда!</b>" if early else "🐲 <b>План отдела выполнен, я теперь Легенда!</b>"
+    voice = _say("Я весь золотой! Спасибо каждому, кто меня кормил 💚", "Посмотрите, как я блещу! Это всё вы.", "Вы меня вырастили, и я вас очень люблю.")
     return (
         f"{title}\n\n"
-        f"{e(company)} вышел на 100% месячного плана.\n\n"
+        f"{e(company)} вышел на 100% месячного плана.\n{voice}\n\n"
         f"<blockquote>Факт: {fact}\nПлан: {target}{extra}</blockquote>"
     )
 
 
 def group_record(group_name: str, current: int, previous: int) -> str:
+    voice = _say("Я столько за день ещё не кушал!", "Вкуснотища! Вы это серьёзно?", "Лежу, глажу животик и радуюсь.")
     return (
-        "🔥 <b>РЕКОРД ГРУППЫ ПОБИТ</b>\n\n"
-        f"Группа «{e(group_name)}» установила новый результат — {current} {plural_leads(current)} за день.\n\n"
+        "🔥 <b>Рекорд группы побит, я в восторге!</b>\n\n"
+        f"Группа «{e(group_name)}» установила новый результат — {current} {plural_leads(current)} за день.\n{voice}\n\n"
         f"<blockquote>Предыдущий рекорд: {previous}\nНовый рекорд: {current}</blockquote>"
     )
 
 
 def team_record(company: str, current: int, previous: int) -> str:
+    voice = _say("Запишу этот день в дневничок большими буквами!", "Я столько не кушал за всю историю отдела!", "Ик! Простите. Это рекорд.")
     return (
-        "🚀 <b>НОВЫЙ РЕКОРД ОТДЕЛА</b>\n\n"
-        f"{e(company)} установил лучший результат за всю историю — {current} {plural_leads(current)} за день.\n\n"
+        "🚀 <b>Новый рекорд отдела, так я ещё не кушал!</b>\n\n"
+        f"{e(company)} установил лучший результат за всю историю — {current} {plural_leads(current)} за день.\n{voice}\n\n"
         f"<blockquote>Предыдущий рекорд: {previous}\nНовый рекорд: {current}</blockquote>"
     )
 

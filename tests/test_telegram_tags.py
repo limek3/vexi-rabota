@@ -423,7 +423,7 @@ def test_same_event_twice_is_idempotent() -> None:
         await engine.process_lead_change(lead(5, "done"))
         await engine.process_lead_change(lead(5, "done"))   # повтор того же изменения
         assert len(tg.sets()) == 1
-        assert len([m for m in sent if "НОВЫЙ ГРЕЙД" in m[1]]) == 1
+        assert len([m for m in sent if "Новый Грейд" in m[1]]) == 1
 
         # тег уже правильный — сверка не шлёт в Telegram ни одного запроса
         tg.calls.clear()
@@ -583,7 +583,7 @@ def test_start_deeplink_payload_links() -> None:                   # 6
         assert "не найдены в рабочем чате" in replies[-1]
 
         await bot.cmd_start(upd, SimpleNamespace(args=[]))
-        assert "Vexi · LEADUP" in replies[-1]
+        assert "ЛидЗилла · LEADUP" in replies[-1]
         assert len(db.consumed) == 1
 
     run(scenario())
@@ -644,12 +644,13 @@ def test_bootstrap_restores_tags_before_missed_congratulations(monkeypatch: pyte
 
     async def scenario() -> None:
         tg = FakeTelegram()
-        tg.join(777, tag="Грейд IV")           # вчерашний тег пережил ночь
+        tg.join(777, tag="Старый тег")         # старый тег пережил ночь
         order: list = []
         tg.log = order
         today = local_today(MSK)
         db = BootDB([lead(i, day=today) for i in range(6)],
-                    [linked(tag_synced="Грейд IV", tag_chat_id=CHAT, chat_status="member")])
+                    [linked(tag_synced="Старый тег", tag_chat_id=CHAT, chat_status="member")])
+        db.shop_tags = {"op1": "Лидоруб"}      # в Лавке надет новый
         monkeypatch.setattr(main_mod, "TelegramTagApi", lambda bot: tg)
         bot = _bot(db, tg, MetricsCache())
         bot.tag_sync = None
@@ -660,8 +661,8 @@ def test_bootstrap_restores_tags_before_missed_congratulations(monkeypatch: pyte
 
         monkeypatch.setattr(bot, "send_event", send)
         await bot.bootstrap()
-        assert tg.tag(777) == "Грейд II"
-        assert db.rows["op1"].tag_synced == "Грейд II"
+        assert tg.tag(777) == "Лидоруб"
+        assert db.rows["op1"].tag_synced == "Лидоруб"
         kinds = [k for k, _ in order]
         assert kinds and kinds[0] == "tag", "сначала тег, потом пропущенные поздравления"
         assert any("Грейд II" in t for k, t in order if k == "msg")
@@ -712,7 +713,7 @@ def test_grade_notification_mentions_linked_operator() -> None:
 
         engine = EventEngine(db, cache, bot.ref, sender, on_operator_change=bot.on_operator_change, mention=bot.mention)  # type: ignore[arg-type]
         await engine.process_lead_change(lead(5, "done"))
-        grade_msg = next(t for t in sent if "НОВЫЙ ГРЕЙД" in t)
+        grade_msg = next(t for t in sent if "Новый Грейд" in t)
         assert "@maria Мария Соколова переходит на Грейд II" in grade_msg
 
         # не привязан — просто имя, без @
@@ -728,11 +729,11 @@ def test_grade_soon_text() -> None:
     from leadup_bot import messages
 
     t = messages.grade_soon("Оленчук Борис", 5, who="@boris Оленчук Борис")
-    assert t.startswith("⏳ <b>ЕЩЁ 1 ЛИД ДО ГРЕЙДА II</b>")
+    assert t.startswith("🐲 <b>Ещё 1 лид до Грейда II</b>")
     assert "5 лидов. @boris Оленчук Борис — ещё 1 лид, и откроется Грейд II." in t
     assert "💰 230 ₽/ч + 75 ₽ за лид" in t
-    assert "ЕЩЁ 1 ЛИД ДО ГРЕЙДА III" in messages.grade_soon("x", 7) and "240 ₽/ч + 80 ₽" in messages.grade_soon("x", 7)
-    assert "ЕЩЁ 1 ЛИД ДО ГРЕЙДА IV" in messages.grade_soon("x", 10) and "260 ₽/ч + 90 ₽" in messages.grade_soon("x", 10)
+    assert "Ещё 1 лид до Грейда III" in messages.grade_soon("x", 7) and "240 ₽/ч + 80 ₽" in messages.grade_soon("x", 7)
+    assert "Ещё 1 лид до Грейда IV" in messages.grade_soon("x", 10) and "260 ₽/ч + 90 ₽" in messages.grade_soon("x", 10)
 
 
 def test_only_title_is_bold_everywhere() -> None:
@@ -770,16 +771,16 @@ def test_fifth_done_lead_announces_one_more_to_grade_two() -> None:
         engine, cache, sent = _soon_engine(DAY)
         cache.load([lead(i) for i in range(4)] + [lead(4, "work")])
         await engine.process_lead_change(lead(4, "done"))            # 4 → 5
-        assert len(sent) == 1 and "ЕЩЁ 1 ЛИД ДО ГРЕЙДА II" in sent[0] and "@boris Оленчук Борис" in sent[0]
+        assert len(sent) == 1 and "Ещё 1 лид до Грейда II" in sent[0] and "@boris Оленчук Борис" in sent[0]
         await engine.process_lead_change(lead(4, "done"))            # повтор — без дубля
         assert len(sent) == 1
         await engine.process_lead_change(lead(5, "done"))            # 5 → 6 — уже сам грейд
-        assert "НОВЫЙ ГРЕЙД" in sent[-1] and len(sent) == 2
+        assert "Новый Грейд" in sent[-1] and len(sent) == 2
         for i in (6, 7, 8, 9):                                        # 7 и 10 — подсказки к III и IV
             await engine.process_lead_change(lead(i, "done"))
         titles = [t.split("\n")[0] for t in sent]
-        assert "⏳ <b>ЕЩЁ 1 ЛИД ДО ГРЕЙДА III</b>" in titles
-        assert "⏳ <b>ЕЩЁ 1 ЛИД ДО ГРЕЙДА IV</b>" in titles
+        assert "🐲 <b>Ещё 1 лид до Грейда III</b>" in titles
+        assert "🐲 <b>Ещё 1 лид до Грейда IV</b>" in titles
 
     run(scenario())
 
@@ -790,7 +791,7 @@ def test_grade_soon_not_for_other_days_or_downgrade() -> None:
         engine, cache, sent = _soon_engine(DAY)
         cache.load([lead(i, day="2026-09-22") for i in range(4)] + [lead(4, "work", day="2026-09-22")])
         await engine.process_lead_change(lead(4, "done", day="2026-09-22"))
-        assert not any("ЕЩЁ 1 ЛИД" in t for t in sent)
+        assert not any("Ещё 1 лид" in t for t in sent)
 
         # 6 → 5 (доведённый стал «не доведён») — подсказку не шлём
         engine, cache, sent = _soon_engine(DAY)
@@ -806,12 +807,12 @@ def test_grade_soon_reconciled_after_restart_only_if_still_actual() -> None:
         engine, cache, sent = _soon_engine(DAY)
         cache.load([lead(i) for i in range(5)])
         await engine.reconcile_day(DAY)
-        assert len([t for t in sent if "ЕЩЁ 1 ЛИД ДО ГРЕЙДА II" in t]) == 1
+        assert len([t for t in sent if "Ещё 1 лид до Грейда II" in t]) == 1
 
         engine, cache, sent = _soon_engine(DAY)
         cache.load([lead(i) for i in range(6)])                        # уже 6 — подсказка устарела
         await engine.reconcile_day(DAY)
-        assert not any("ЕЩЁ 1 ЛИД" in t for t in sent)
+        assert not any("Ещё 1 лид" in t for t in sent)
 
     run(scenario())
 
@@ -849,8 +850,8 @@ def test_operator_events_go_to_his_team_and_team_events_to_all() -> None:
         engine = EventEngine(store, cache, ReferenceData(ops, {}, {}, Settings()), sender)  # type: ignore[arg-type]
         for i in range(6):
             await engine.process_lead_change(Lead(f"L{i}", f"{DAY}T10:{i:02d}", "op1", "g2", "done", f"{DAY}T10:{i:02d}:00Z"))
-        grade = [t for title, t in sent if "НОВЫЙ ГРЕЙД" in title]
-        plan = [t for title, t in sent if "ПЛАН ДНЯ ЗАКРЫТ" in title]
+        grade = [t for title, t in sent if "Новый Грейд" in title]
+        plan = [t for title, t in sent if "План дня закрыт" in title]
         assert grade == [group_target("g2")] and plan == [group_target("g2")]
         assert engine.target_of({"day": DAY}) == TEAM, "события отдела — во все чаты"
         assert engine.target_of({"group_id": "g1"}) == group_target("g1")
@@ -861,6 +862,7 @@ def test_operator_events_go_to_his_team_and_team_events_to_all() -> None:
 def test_tag_in_team_chat_and_moves_with_operator() -> None:
     async def scenario() -> None:
         store, tg, cache = FakeStore([linked()]), FakeTelegram(), MetricsCache()
+        store.shop_tags = {"op1": "Лидоруб"}
         tg.join(777)
         ops = {"op1": op(group_id="g1")}
         teams = Chats(groups={"g1": CHAT, "g2": CHAT2})
@@ -871,13 +873,13 @@ def test_tag_in_team_chat_and_moves_with_operator() -> None:
         sync = TagSync(store, tg, cache, lambda: ops, chat_for, MSK, now=Clock(at_msk(DAY)), clock=lambda: 0.0, pause=0)
         await sync.load()
         await sync.sync_operator("op1", verify=True)
-        assert tg.chat_sets[-1] == (CHAT, 777, "Грейд I")
+        assert tg.chat_sets[-1] == (CHAT, 777, "Лидоруб")
         assert store.rows["op1"].tag_chat_id == CHAT
 
         ops["op1"] = op(group_id="g2")                 # перевели во вторую команду
         await sync.sync_operator("op1")
         assert (CHAT, 777, "") in tg.chat_sets, "в прежнем чате тег снят"
-        assert tg.chat_sets[-1] == (CHAT2, 777, "Грейд I")
+        assert tg.chat_sets[-1] == (CHAT2, 777, "Лидоруб")
         assert store.rows["op1"].tag_chat_id == CHAT2
 
     run(scenario())
@@ -886,6 +888,7 @@ def test_tag_in_team_chat_and_moves_with_operator() -> None:
 def test_rights_are_checked_per_chat() -> None:
     async def scenario() -> None:
         store, cache = FakeStore([linked(), linked("op2", 778)]), MetricsCache()
+        store.shop_tags = {"op1": "Лидоруб", "op2": "Лидоруб"}
         tg = FakeTelegram()
         tg.join(777)
         tg.join(778)
@@ -909,7 +912,7 @@ def test_rights_are_checked_per_chat() -> None:
                        on_rights_problem=on_problem, pause=0)
         await sync.load()
         await sync.reconcile_all("startup", verify=True)
-        assert tg.tag(777) == "Грейд I", "в первой команде права есть — тег стоит"
+        assert tg.tag(777) == "Лидоруб", "в первой команде права есть — тег стоит"
         assert store.rows["op2"].chat_status == "no_rights"
         assert alerts == [("no_manage_tags", CHAT2)], "предупреждение — только в чат, где нет прав"
         assert store.state[f"tag_rights:{CHAT2}"] == "no_manage_tags" and store.state[f"tag_rights:{CHAT}"] == "ok"

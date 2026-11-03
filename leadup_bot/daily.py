@@ -23,6 +23,15 @@ from .models import Group, MonthPlan, Operator, Settings
 WEEKDAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
 MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
 MEDALS = ["🥇", "🥈", "🥉"]
+
+# Что ЛидЗилла говорит об итогах дня: от доли плана. Он никого не ругает, даже когда голоден.
+MOODS: list[tuple[float, tuple[str, ...]]] = [
+    (1.25, ("Всё-всё, больше не могу… хотя ещё один лидик влезет.", "Я кругленький, и это ваша заслуга 💚", "Лежу, глажу животик. Такой день надо повторить!")),
+    (1.0, ("Вы лучшие! Я это чувствую животиком.", "Какой вкусный сегодня день!", "Сытый, довольный, виляю хвостиком.")),
+    (0.7, ("Покушал хорошо, спасибо! От добавочки бы не отказался.", "Живём! Ещё бы пару лидиков, и совсем хорошо.", "Почти наелся. Завтра доберём!")),
+    (0.4, ("Животик тихонько урчит, но я не унываю.", "Чуть-чуть проголодался. Завтра будет вкуснее, правда?", "Перекусил! До сытости ещё далеко, но я в вас верю.")),
+    (0.0, ("Кушал сегодня маловато… Но я в вас верю 💚", "Я подожду. Завтра покормите, и всё будет хорошо.", "Сегодня голодновато, но мы же вместе. Завтра наверстаем!")),
+]
 HOUR_TYPES = ("work", "training")
 
 
@@ -273,24 +282,34 @@ def is_quiet(s: Summary) -> bool:
     return s.leads == 0 and s.pending == 0 and s.hours == 0
 
 
+def mood_line(s: Summary) -> str:
+    """Реплика на день: одна и та же для одной даты, чтобы предпросмотр не расходился с итогами."""
+    day_no = date.fromisoformat(s.day).toordinal()
+    if s.day_plan <= 0:
+        return "Плана сегодня не было, а меня всё равно покормили. Как приятно!" if s.leads else "Плана сегодня не было. Сплю и сопю 💤"
+    ratio = s.leads / s.day_plan
+    lines = next(lines for floor, lines in MOODS if ratio >= floor)
+    return lines[day_no % len(lines)]
+
+
 def render(s: Summary) -> str:
     """HTML для Telegram — формат, согласованный с руководителем (макет «итоги дня»):
     заголовок, день (лиды к плану, часы и конверсия), лучшие, без лидов, неделя и месяц, завтра."""
     d = date.fromisoformat(s.day)
-    out: list[str] = [f"📊 <b>Итоги дня · {e(day_title(s.day))}</b>", e(s.company), ""]
+    out: list[str] = [f"🐲 <b>Итоги дня · {e(day_title(s.day))}</b>", e(s.company), "", mood_line(s), ""]
 
     # день
     plan = math.ceil(s.day_plan - 1e-9) if s.day_plan > 0 else 0
     if plan:
         ratio = s.leads / s.day_plan
-        mark = "✅" if s.leads >= plan else "⚠️"
-        out.append(f"Лиды: <b>{s.leads}</b> при плане {plan} — <b>{pct(ratio)}</b> {mark}")
+        mark = "✅" if s.leads >= plan else "🥺"
+        out.append(f"Скушал лидов: <b>{s.leads}</b> при плане {plan} — <b>{pct(ratio)}</b> {mark}")
     else:
-        out.append(f"Лиды: <b>{s.leads}</b>")
+        out.append(f"Скушал лидов: <b>{s.leads}</b>")
     if s.hours > 0:
         out.append(f"Часы: {num(s.hours)} · конверсия <b>{pct(s.leads / s.hours)}</b>")
     if s.pending:
-        out.append(f"⏳ Ещё на проверке: {s.pending} {_plural(s.pending, ('лид', 'лида', 'лидов'))}")
+        out.append(f"⏳ Ещё на проверке: {s.pending} {_plural(s.pending, ('лид', 'лида', 'лидов'))}, жду с салфеточкой")
     for name, fact, gp in s.groups:
         g_plan = math.ceil(gp - 1e-9) if gp > 0 else 0
         out.append(f"👥 {e(name)}: <b>{fact}</b>" + (f" при плане {g_plan}" if g_plan else ""))
@@ -299,7 +318,7 @@ def render(s: Summary) -> str:
     if s.top:
         out.append("")
         best = s.top[0]
-        out.append(f"🏆 Лучший оператор: <b>{e(short_name(best.op.name))}</b> — {_leads_for(best)}")
+        out.append(f"🏆 Лучше всех кормит: <b>{e(short_name(best.op.name))}</b> — {_leads_for(best)}")
         for medal, x in zip(MEDALS[1:], s.top[1:3]):
             out.append(f"{medal} {e(short_name(x.op.name))} — {_leads_for(x)}")
 
@@ -307,7 +326,7 @@ def render(s: Summary) -> str:
     if s.no_leads:
         out.append("")
         who = ", ".join(f"{e(short_name(x.op.name))} — {num(x.hours)} ч на смене" for x in s.no_leads)
-        out.append(f"⚠️ <b>Без лидов:</b> {who}")
+        out.append(f"🥣 <b>Сегодня пока без лидов:</b> {who}\nЗавтра всё получится 💚")
 
     # неделя и месяц
     out.append("")
@@ -323,7 +342,7 @@ def render(s: Summary) -> str:
         gap = math.floor(s.month_fact - s.plan_to_date + 0.5)
         left = mp - s.month_fact
         if left <= 0:
-            out.append(f"📈 <b>Месяц:</b> {s.month_fact} из {mp} · план месяца выполнен 🎉")
+            out.append(f"📈 <b>Месяц:</b> {s.month_fact} из {mp} · план месяца выполнен, я теперь Легенда 🎉")
         else:
             tail = f"до плана на дату не хватает <b>{-gap}</b>" if gap < 0 else f"впереди плана на дату на <b>{gap}</b>"
             out.append(f"📈 <b>Месяц:</b> {s.month_fact} из {mp} · {tail}")
@@ -339,9 +358,9 @@ def render(s: Summary) -> str:
     out.append("")
     if s.tomorrow:
         people = ", ".join(f"{e(short_name(x.op.name))} ({num(x.hours)} ч)" for x in s.tomorrow)
-        out.append(f"Завтра на смене: {people}")
+        out.append(f"Завтра меня будут кормить: {people}")
     else:
-        out.append("Завтра смен в графике нет")
+        out.append("Завтра смен в графике нет, посплю 💤")
     return "\n".join(out)
 
 

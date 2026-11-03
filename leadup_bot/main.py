@@ -123,14 +123,14 @@ class LeadupBot:
             await self._link(update, m.group(1))
             return
         await update.effective_message.reply_text(
-            "🦊 <b>Vexi · LEADUP</b>\n\n"
-            "Я слежу за достижениями команды через Supabase и публикую только важные события:\n"
+            "🐲 <b>ЛидЗилла · LEADUP</b>\n\n"
+            "Я питомец отдела: кушаю одобренные лиды и пишу в чат только о важном:\n"
             "• переходы на Грейд II / III / IV\n"
             "• личные рекорды\n"
             "• закрытие дневного плана\n"
             "• 100% месячного плана\n"
             "• рекорды группы и всего отдела\n\n"
-            "Привяжите свой аккаунт LEADUP — и я буду ставить ваш дневной грейд тегом в рабочем чате:\n"
+            "Привяжите свой аккаунт LEADUP — и я поставлю в рабочем чате тег, купленный в Лавке за искры:\n"
             "<code>/link КОД</code> (код — в LEADUP, блок Telegram)\n\n"
             "Для подключения рабочего чата добавь меня в группу и выполни:\n"
             "<code>/connect ТВОЙ_СЕКРЕТ</code> — я спрошу, какой команды этот чат.\n"
@@ -690,7 +690,7 @@ class LeadupBot:
         self.tag_task = asyncio.create_task(self.tag_maintenance(), name="leadup-tags")
         self.daily_task = asyncio.create_task(self.daily_summary_loop(), name="leadup-daily-summary")
         await application.bot.set_my_commands([
-            ("start", "Что умеет Vexi"),
+            ("start", "Что умеет ЛидЗилла"),
             ("link", "Привязать аккаунт LEADUP"),
             ("status", "Проверить подключение"),
             ("test", "Отправить тестовое достижение"),
