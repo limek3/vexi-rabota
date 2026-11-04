@@ -8,6 +8,7 @@ from typing import Awaitable, Callable
 
 from . import messages
 from .chats import TEAM, Target, group_target
+from .daily import supervisor_ids
 from .db import SupabaseDB
 from .metrics import MetricsCache, PlanResolver
 from .models import Group, Lead, MonthPlan, Operator, Settings
@@ -31,6 +32,10 @@ class ReferenceData:
     groups: dict[str, Group]
     plans: dict[str, MonthPlan]
     settings: Settings
+
+
+# Лид передан: уже доведён или ещё на проверке у супервайзера.
+PASSED = ("work", "done")
 
 
 class EventEngine:
@@ -59,6 +64,22 @@ class EventEngine:
 
     def _is_today(self, day: str) -> bool:
         return self.today is None or self.today() == day
+
+    async def _breakfast(self, lead: Lead) -> None:
+        """Первый переданный лид дня в группе — «Завтрак подан!». Ровно на первом лиде: после простоя бота
+        в середине дня завтрак уже неуместен, а ключ события не даёт повторить его."""
+        if not self.today or self.today() != lead.day or lead.status not in PASSED:
+            return
+        op = self.ref.operators.get(lead.operator_id)
+        if not op or op.id in supervisor_ids(self.ref.operators, self.ref.groups):
+            return
+        same = (x for x in self.cache.leads.values() if x.group_id == lead.group_id and x.day == lead.day and x.status in PASSED)
+        if next(same, None) is None or next(same, None) is not None:
+            return
+        await self._emit(
+            f"breakfast:{lead.day}:{lead.group_id or 'none'}", "breakfast", messages.breakfast(op.name, who=self._who(op)),
+            {"operator_id": op.id, "operator_name": op.name, "group_id": lead.group_id, "day": lead.day},
+        )
 
     async def _grade_soon(self, op: Operator, day: str, count: int, reconciled: bool = False) -> None:
         """За 1 доведённый лид до ступени (5, 7, 10) — подсказка в чат. Только в текущей смене
@@ -140,6 +161,7 @@ class EventEngine:
         old = self.cache.leads.get(lead.id)
         self.cache.apply(lead)
         await self._notify_operators(lead, old)
+        await self._breakfast(lead)
         if not lead.counts:
             return
         op = self.ref.operators.get(lead.operator_id)

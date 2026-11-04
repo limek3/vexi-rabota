@@ -18,16 +18,19 @@ from telegram.ext import (
     filters,
 )
 
-from . import daily, messages
+from . import daily, hunger, messages
 from .chats import Chats, Target, chat_target
 from .config import Config
 from .db import SupabaseDB
 from .events import EventEngine, ReferenceData
 from .grades import local_today
-from .metrics import MetricsCache
+from .metrics import MetricsCache, PlanResolver, is_workday
 from .models import Operator
 from .tag_sync import TagSync
 from .tags import RIGHTS_MISSING, RIGHTS_OK, TelegramTagApi
+
+# Болеет ли ЛидЗилла: telegram_bot_state, ключ на чат, значение — день, когда заболел.
+SICK_STATE = "pet_sick:"
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +73,8 @@ class LeadupBot:
         self.app.add_handler(CommandHandler("status", self.cmd_status))
         self.app.add_handler(CommandHandler("test", self.cmd_test))
         self.app.add_handler(CommandHandler("summary", self.cmd_summary))
+        self.app.add_handler(CommandHandler("hungry", self.cmd_hungry))
+        self.app.add_handler(CommandHandler("morning", self.cmd_morning))
         self.app.add_handler(CallbackQueryHandler(self.on_connect_pick, pattern=r"^connect:"))
         self.app.add_handler(ChatMemberHandler(self.on_chat_member, ChatMemberHandler.CHAT_MEMBER))
         self.app.add_handler(ChatMemberHandler(self.on_my_chat_member, ChatMemberHandler.MY_CHAT_MEMBER))
@@ -77,8 +82,12 @@ class LeadupBot:
         self.monitor_task: asyncio.Task | None = None
         self.tag_task: asyncio.Task | None = None
         self.daily_task: asyncio.Task | None = None
+        self.hunger_task: asyncio.Task | None = None
+        self.morning_task: asyncio.Task | None = None
         # день, за который итоги уже отправлены (или день был пустой) — чтобы не ходить в базу каждые 30 с
         self._daily_done: str = ""
+        self._hunger_done: str = ""
+        self._morning_done: str = ""
 
     def _admin_ok(self, update: Update) -> bool:
         if not self.cfg.admin_ids:
@@ -388,6 +397,43 @@ class LeadupBot:
             text = "ℹ️ В этот день никто не работал — в рабочий чат итоги не отправляются.\n\n" + text
         await msg.reply_text(text, parse_mode=ParseMode.HTML)
 
+    async def cmd_morning(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Предпросмотр «Доброго утра» за сегодня. Ответ приходит только сюда."""
+        msg = update.effective_message
+        if not msg:
+            return
+        if not self._admin_ok(update):
+            await msg.reply_text("⛔ Недостаточно прав.")
+            return
+        day = local_today(self.cfg.app_timezone)
+        here = update.effective_chat.id if update.effective_chat else 0
+        summary = await self.build_daily_summary(day, (await self._chats()).group_of(here))
+        if summary is None:
+            await msg.reply_text("Бот ещё загружает данные — попробуйте через минуту.")
+            return
+        if not summary.on_shift:
+            await msg.reply_text("🐲 Сегодня смен в графике нет, утром я бы промолчал.")
+            return
+        text = messages.morning(date.fromisoformat(day).isoweekday(), daily.people_line(summary.on_shift), summary.today_plan)
+        await msg.reply_text(text, parse_mode=ParseMode.HTML)
+
+    async def cmd_hungry(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Предпросмотр: что ЛидЗилла сказал бы сейчас. Ответ приходит только сюда."""
+        msg = update.effective_message
+        if not msg:
+            return
+        if not self._admin_ok(update):
+            await msg.reply_text("⛔ Недостаточно прав.")
+            return
+        now = datetime.now(self.cfg.app_timezone)
+        here = update.effective_chat.id if update.effective_chat else 0
+        group_id = (await self._chats()).group_of(here)
+        state = await self._hunger_state(now.date().isoformat(), (now.hour, now.minute), group_id)
+        if state is None:
+            await msg.reply_text("🐲 Сейчас я не голоден: писать в чат было бы не о чем.")
+            return
+        await msg.reply_text(messages.hungry(state, f"{now.hour:02d}:{now.minute:02d}"), parse_mode=ParseMode.HTML)
+
     # ── итоги дня ──────────────────────────────────────────────────────────
     async def build_daily_summary(self, day: str, group_id: str | None = None) -> daily.Summary | None:
         """Итоги дня: всего отдела или одной команды (group_id) — для её чата."""
@@ -412,15 +458,19 @@ class LeadupBot:
         ref = self.ref
         return daily.build_summary(day, leads, shifts, ref.operators, ref.groups, ref.plans, ref.settings, group_id)
 
+    def _places(self, chats: Chats) -> list[tuple[str | None, int]]:
+        """Куда писать о дне: чаты команд и общий чат отдела, если он отдельный (group_id там None)."""
+        places: list[tuple[str | None, int]] = [(gid, c) for gid, c in chats.groups.items() if self.ref and gid in self.ref.groups]
+        if chats.main and chats.main not in chats.groups.values():
+            places.append((None, chats.main))
+        return places
+
     async def send_daily_summary(self, day: str) -> None:
         """Каждой команде — её итоги в её чат; в общий чат отдела (если он есть) — итоги всего отдела."""
         chats = await self._chats(force=True)
         if not self.engine or not chats.any():
             return
-        places: list[tuple[str | None, int]] = [(gid, c) for gid, c in chats.groups.items() if self.ref and gid in self.ref.groups]
-        if chats.main and chats.main not in chats.groups.values():
-            places.append((None, chats.main))
-        for gid, chat_id in places:
+        for gid, chat_id in self._places(chats):
             summary = await self.build_daily_summary(day, gid)
             if summary is None:
                 return
@@ -434,7 +484,143 @@ class LeadupBot:
                 {"day": day, "group_id": gid, "leads": summary.leads, "pending": summary.pending, "hours": summary.hours},
                 target=chat_target(chat_id),
             )
+            await self._check_recovered(day, gid, chat_id, summary)
         self._daily_done = day
+
+    async def _hunger_state(self, day: str, at: tuple[int, int], group_id: str | None) -> hunger.Hunger | None:
+        """Голодна ли сейчас команда (или весь отдел): передано к этому часу против обычного."""
+        summary = await self.build_daily_summary(day, group_id)
+        if summary is None:
+            return None
+        d = date.fromisoformat(day)
+        history = await self.db.day_leads((d - timedelta(days=30)).isoformat(), (d - timedelta(days=1)).isoformat())
+        stamps = [str(r["at"]) for r in history if not group_id or str(r.get("group_id")) == group_id]
+        share = hunger.share_by(at[0], at[1], stamps)
+        return hunger.assess(summary.leads + summary.pending, summary.today_plan, share, summary.hours > 0)
+
+    async def send_hunger(self, day: str, at: tuple[int, int]) -> None:
+        """Проверка дня: в чат каждой голодной команды и в общий чат отдела. Одно сообщение на проверку."""
+        chats = await self._chats(force=True)
+        if not self.engine or not chats.any() or not self.ref:
+            return
+        stamp = f"{at[0]:02d}:{at[1]:02d}"
+        for gid, chat_id in self._places(chats):
+            state = await self._hunger_state(day, at, gid)
+            if state is None:
+                continue
+            await self.engine.emit_once(
+                f"hunger:{day}:{stamp}:{gid or 'team'}", "hunger", messages.hungry(state, stamp),
+                {"day": day, "at": stamp, "group_id": gid, "level": state.level, "passed": state.passed},
+                target=chat_target(chat_id),
+            )
+
+    async def _day_plan_of(self, group_id: str | None, day: str) -> float:
+        ref = self.ref
+        if not ref:
+            return 0.0
+        p = PlanResolver(ref.operators, ref.groups, ref.plans, ref.settings)
+        return p.group_daily_plan(group_id, day) if group_id else p.team_daily_plan(day)
+
+    async def _check_sick(self, day: str, group_id: str | None, chat_id: int) -> None:
+        """Два слабых рабочих дня подряд — «Я приболел». Один раз на болезнь: пока не поправится, больше не пишет."""
+        ref = self.ref
+        key = f"{SICK_STATE}{group_id or 'team'}"
+        if not ref or await self.db.get_state(key):
+            return
+        past = hunger.previous_workdays(date.fromisoformat(day), lambda d: is_workday(d, ref.settings))
+        if len(past) < hunger.SICK_AFTER:
+            return
+        rows = await self.db.day_leads(past[-1].isoformat(), past[0].isoformat())
+        days: list[tuple[str, int, float]] = []
+        for d in past:
+            iso = d.isoformat()
+            fact = sum(
+                1 for r in rows
+                if str(r["at"])[:10] == iso and r.get("status") == "done" and (not group_id or str(r.get("group_id")) == group_id)
+            )
+            plan = await self._day_plan_of(group_id, iso)
+            if not hunger.is_weak(fact, plan):
+                return
+            days.append((daily.day_title(iso), fact, plan))
+        cure = hunger.cure_target(await self._day_plan_of(group_id, day))
+        if cure <= 0:
+            return
+        await self.engine.emit_once(
+            f"sick:{day}:{group_id or 'team'}", "sick", messages.sick(days, cure),
+            {"day": day, "group_id": group_id}, target=chat_target(chat_id),
+        )
+        await self.db.set_state(key, day)
+
+    async def _check_recovered(self, day: str, group_id: str | None, chat_id: int, summary: daily.Summary) -> None:
+        """Болел, а сегодня день уже не слабый — «Я выздоровел». Проверяем вечером, вместе с итогами."""
+        key = f"{SICK_STATE}{group_id or 'team'}"
+        if summary.day_plan <= 0 or hunger.is_weak(summary.leads, summary.day_plan) or not await self.db.get_state(key):
+            return
+        await self.engine.emit_once(
+            f"recovered:{day}:{group_id or 'team'}", "recovered", messages.recovered(summary.leads, summary.day_plan),
+            {"day": day, "group_id": group_id}, target=chat_target(chat_id),
+        )
+        await self.db.delete_state(key)
+
+    async def send_morning(self, day: str) -> None:
+        """Начало дня: в каждый чат «Доброе утро» и, если два дня подряд были слабыми, «Я приболел»."""
+        chats = await self._chats(force=True)
+        if not self.engine or not chats.any():
+            return
+        weekday = date.fromisoformat(day).isoweekday()
+        for gid, chat_id in self._places(chats):
+            summary = await self.build_daily_summary(day, gid)
+            if summary is None:
+                return
+            if not summary.on_shift:  # выходной или в графике пусто: будить некого
+                continue
+            await self.engine.emit_once(
+                f"morning:{day}:{gid or 'team'}", "morning",
+                messages.morning(weekday, daily.people_line(summary.on_shift), summary.today_plan),
+                {"day": day, "group_id": gid}, target=chat_target(chat_id),
+            )
+            await self._check_sick(day, gid, chat_id)
+
+    async def morning_loop(self) -> None:
+        """Утро в MORNING_TIME. Позже окна не догоняет: «Доброе утро» в обед ни к чему."""
+        at = self.cfg.morning_at
+        if not at:
+            return
+        while True:
+            await asyncio.sleep(30)
+            try:
+                now = datetime.now(self.cfg.app_timezone)
+                day = now.date().isoformat()
+                if self._morning_done == day or hunger.due_check(now.hour, now.minute, (at,)) is None:
+                    continue
+                await self.send_morning(day)
+                self._morning_done = day
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("morning.failed; will retry")
+
+    async def hunger_loop(self) -> None:
+        """Проверки «я проголодался» в HUNGER_TIMES. Каждая — один раз, а ключ события защищает от повторов после рестарта."""
+        times = self.cfg.hunger_times
+        if not times:
+            return
+        while True:
+            await asyncio.sleep(30)
+            try:
+                now = datetime.now(self.cfg.app_timezone)
+                at = hunger.due_check(now.hour, now.minute, times)
+                if at is None:
+                    continue
+                key = f"{now.date().isoformat()}:{at[0]:02d}:{at[1]:02d}"
+                if self._hunger_done == key:
+                    continue
+                await self.send_hunger(now.date().isoformat(), at)
+                self._hunger_done = key
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("hunger.check.failed; will retry")
 
     async def daily_summary_loop(self) -> None:
         """Итоги дня в DAILY_SUMMARY_TIME по APP_TIMEZONE. Проверка каждые 30 с: после рестарта
@@ -689,16 +875,20 @@ class LeadupBot:
         self.monitor_task = asyncio.create_task(self.monitor(), name="leadup-monitor")
         self.tag_task = asyncio.create_task(self.tag_maintenance(), name="leadup-tags")
         self.daily_task = asyncio.create_task(self.daily_summary_loop(), name="leadup-daily-summary")
+        self.hunger_task = asyncio.create_task(self.hunger_loop(), name="leadup-hunger")
+        self.morning_task = asyncio.create_task(self.morning_loop(), name="leadup-morning")
         await application.bot.set_my_commands([
             ("start", "Что умеет ЛидЗилла"),
             ("link", "Привязать аккаунт LEADUP"),
             ("status", "Проверить подключение"),
             ("test", "Отправить тестовое достижение"),
             ("summary", "Итоги дня — предпросмотр"),
+            ("hungry", "Голоден ли я — предпросмотр"),
+            ("morning", "Доброе утро — предпросмотр"),
         ])
 
     async def post_shutdown(self, application: Application) -> None:
-        for task in (self.monitor_task, self.tag_task, self.daily_task):
+        for task in (self.monitor_task, self.tag_task, self.daily_task, self.hunger_task, self.morning_task):
             if task:
                 task.cancel()
                 try:

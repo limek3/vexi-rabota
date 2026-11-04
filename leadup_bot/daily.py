@@ -90,6 +90,17 @@ class Summary:
     workdays_left: int
     tomorrow: list[OpLine] = field(default_factory=list)
     tomorrow_day: str = ""
+    # кто сегодня в смене и сумма их личных планов на день
+    on_shift: list[OpLine] = field(default_factory=list)
+    shift_plan: float = 0.0
+
+    @property
+    def today_plan(self) -> float:
+        """План на сегодня для ЛидЗиллы: личные планы тех, кто в смене, но не больше плана дня.
+        Когда на смене мало людей, план меньше. Личных планов нет — план дня."""
+        if self.shift_plan <= 0:
+            return self.day_plan
+        return min(self.shift_plan, self.day_plan) if self.day_plan > 0 else self.shift_plan
 
 
 def short_name(name: str) -> str:
@@ -251,7 +262,12 @@ def build_summary(
         key=lambda x: x.op.name,
     )
 
+    on_shift = sorted((x for x in lines if x.hours > 0), key=lambda x: x.op.name)
+    shift_plan = sum(p.operator_daily_plan(x.op, day) for x in on_shift)
+
     return Summary(
+        on_shift=on_shift,
+        shift_plan=shift_plan,
         day=day,
         # подпись под заголовком: итоги команды или одна группа — её название, иначе — название отдела
         company=(
@@ -362,6 +378,11 @@ def render(s: Summary) -> str:
     else:
         out.append("Завтра смен в графике нет, посплю 💤")
     return "\n".join(out)
+
+
+def people_line(lines: list[OpLine]) -> str:
+    """«Гимранова А. (6 ч), Глазунова И. (4 ч)»"""
+    return ", ".join(f"{e(short_name(x.op.name))} ({num(x.hours)} ч)" for x in lines)
 
 
 def _leads_for(x: OpLine) -> str:

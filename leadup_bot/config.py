@@ -60,6 +60,23 @@ def _hhmm(name: str, default: str) -> tuple[int, int] | None:
     return h, m
 
 
+def _hhmm_list(name: str, default: str) -> tuple[tuple[int, int], ...]:
+    """Несколько времён через запятую: «13:00,17:00». off — выключено."""
+    raw = os.getenv(name, "").strip() or default
+    if raw.lower() in ("off", "0", "no", "false", "нет"):
+        return ()
+    out: list[tuple[int, int]] = []
+    for part in raw.split(","):
+        try:
+            h, m = (int(x) for x in part.strip().split(":", 1))
+            if not (0 <= h <= 23 and 0 <= m <= 59):
+                raise ValueError
+        except ValueError as exc:
+            raise RuntimeError(f"Environment variable {name} must be HH:MM,HH:MM or off, got: {raw}") from exc
+        out.append((h, m))
+    return tuple(out)
+
+
 @dataclass(frozen=True, slots=True)
 class Config:
     telegram_token: str
@@ -80,6 +97,10 @@ class Config:
     tag_verify_interval: int
     # Итоги дня в рабочий чат: время «ЧЧ:ММ» по APP_TIMEZONE; None — выключено.
     daily_summary_at: tuple[int, int] | None
+    # Когда ЛидЗилла проверяет, не проголодался ли: времена по APP_TIMEZONE; пусто — выключено.
+    hunger_times: tuple[tuple[int, int], ...] = ()
+    # Доброе утро и проверка «я приболел»: время по APP_TIMEZONE; None — выключено.
+    morning_at: tuple[int, int] | None = None
 
     @classmethod
     def from_env(cls) -> Config:
@@ -97,4 +118,6 @@ class Config:
             tag_reconcile_interval=_int("TAG_RECONCILE_SECONDS", 300, minimum=30),
             tag_verify_interval=_int("TAG_VERIFY_SECONDS", 3600, minimum=300),
             daily_summary_at=_hhmm("DAILY_SUMMARY_TIME", "21:05"),
+            hunger_times=_hhmm_list("HUNGER_TIMES", "13:00,17:00"),
+            morning_at=_hhmm("MORNING_TIME", "08:45"),
         )
