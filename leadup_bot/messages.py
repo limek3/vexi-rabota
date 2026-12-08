@@ -49,57 +49,66 @@ def _say(*lines: str) -> str:
     return random.choice(lines)
 
 
-# Ставка ступени (₽/ч, ₽ за лид) и порог в доведённых лидах за смену.
-GRADE_RATES: dict[str, tuple[int, int]] = {"II": (230, 75), "III": (240, 80), "IV": (260, 90)}
-GRADE_AT: dict[str, int] = {"II": 6, "III": 8, "IV": 11}
-# За один лид до ступени: 5 → II, 7 → III, 10 → IV.
+# Тарифная сетка с 9 декабря 2026 (как в CRM): ставка часа и цена лида по проекту на каждой ступени.
+# Ступень — по доведённым лидам за смену: II с 4, III с 6, IV с 8, V с 11, VI с 14.
+#                       ₽/ч  Авто.ру столицы  100 up  Авто.ру регионы
+GRADE_RATES: dict[str, tuple[int, int, int, int]] = {
+    "II": (130, 120, 80, 60),
+    "III": (160, 138, 92, 69),
+    "IV": (170, 150, 100, 75),
+    "V": (190, 168, 112, 84),
+    "VI": (190, 186, 124, 93),
+}
+GRADE_AT: dict[str, int] = {"II": 4, "III": 6, "IV": 8, "V": 11, "VI": 14}
+# Счёт доведённых → грейд, который он открывает.
+GRADE_BY_COUNT: dict[int, str] = {at: g for g, at in GRADE_AT.items()}
+TOP_GRADE = "VI"
+# За один лид до ступени: 3 → II, 5 → III, 7 → IV, 10 → V, 13 → VI.
 GRADE_SOON: dict[int, str] = {at - 1: g for g, at in GRADE_AT.items()}
 
 
 def rate_line(grade_no: str) -> str:
-    hourly, bonus = GRADE_RATES[grade_no]
-    return f"💰 {hourly} ₽/ч + {bonus} ₽ за лид"
+    hourly, capitals, up100, regions = GRADE_RATES[grade_no]
+    return f"💰 {hourly} ₽/ч · лид: Авто.ру столицы {capitals} ₽, 100 up {up100} ₽, Авто.ру регионы {regions} ₽"
+
+
+_GRADE_VOICE: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    # грейд: (эмодзи, заголовок, фразы ЛидЗиллы)
+    "II": ("🍪", "Новый Грейд II, ням!", ("Как вкусно! Спасибо тебе 💚", "Первая порция зашла отлично, я уже виляю хвостиком.", "Чувствую, сегодня я наемся. Ты чудо!")),
+    "III": ("🍩", "Новый Грейд III, добавочка!", ("Можно ещё кусочек? Ну пожалуйста!", "С хрустящей корочкой, как я люблю!", "Я так рад, что крылышки сами хлопают.")),
+    "IV": ("🍰", "Новый Грейд IV, вот это пир!", ("Тортик! Я весь в креме и очень счастлив.", "Ты кормишь меня лучше всех 💚", "Хвостик сам выписывает сердечки.")),
+    "V": ("🍱", "Новый Грейд V, целый банкет!", ("Я столько не ел с прошлого рекорда!", "Животик урчит от радости, спасибо!", "Обнимаю лапками — ты невероятный.")),
+    "VI": ("👑", "Высший Грейд VI, я наелся!", ("Лежу кругленький и счастливый.", "Я кругленький, и это твоя заслуга 💚", "Всё-всё, больше не могу… хотя ещё один лидик влезет.")),
+}
 
 
 def grade(name: str, count: int, who: str | None = None) -> str:
     # Грейд относится только к текущей смене/календарному дню.
     # На следующий день счетчик начинается заново, поэтому оператор снова
-    # может пройти Грейд II -> III -> IV.
+    # может пройти Грейд II -> … -> VI.
     who = who or e(name)
-    if count == 6:
-        voice = _say("Как вкусно! Спасибо тебе 💚", "Первая порция зашла отлично, я уже виляю хвостиком.", "Чувствую, сегодня я наемся. Ты чудо!")
-        return (
-            "🍪 <b>Новый Грейд II, ням!</b>\n\n"
-            f"6 лидов. {who} переходит на Грейд II.\n{voice}\n\n"
-            f"<blockquote>{rate_line('II')}\n"
-            "До следующей ступени: 2 лида</blockquote>"
-        )
-    if count == 8:
-        voice = _say("Можно ещё кусочек? Ну пожалуйста!", "С хрустящей корочкой, как я люблю!", "Я так рад, что крылышки сами хлопают.")
-        return (
-            "🍩 <b>Новый Грейд III, добавочка!</b>\n\n"
-            f"8 лидов. {who} переходит на Грейд III.\n{voice}\n\n"
-            f"<blockquote>{rate_line('III')}\n"
-            "До следующей ступени: 3 лида</blockquote>"
-        )
-    voice = _say("Лежу кругленький и счастливый.", "Я кругленький, и это твоя заслуга 💚", "Всё-всё, больше не могу… хотя ещё один лидик влезет.")
+    grade_no = GRADE_BY_COUNT[count]
+    emoji, title, voices = _GRADE_VOICE[grade_no]
+    order = list(GRADE_AT)
+    nxt = order[order.index(grade_no) + 1] if grade_no != TOP_GRADE else None
+    tail = f"До следующей ступени: {GRADE_AT[nxt] - count} {plural_leads(GRADE_AT[nxt] - count)}" if nxt else "Высшая ступень на сегодня достигнута."
     return (
-        "👑 <b>Максимальный Грейд, я наелся!</b>\n\n"
-        f"11 лидов. {who} переходит на Грейд IV.\n{voice}\n\n"
-        f"<blockquote>{rate_line('IV')}\n"
-        "Максимальная ступень на сегодня достигнута.</blockquote>"
+        f"{emoji} <b>{title}</b>\n\n"
+        f"{count} {plural_leads(count)}. {who} переходит на Грейд {grade_no}.\n{_say(*voices)}\n\n"
+        f"<blockquote>{rate_line(grade_no)}\n"
+        f"{tail}</blockquote>"
     )
 
 
 def grade_soon(name: str, count: int, who: str | None = None) -> str:
-    """За один доведённый лид до новой ступени: 5, 7 или 10 лидов."""
+    """За один доведённый лид до новой ступени: 3, 5, 7, 10 или 13 лидов."""
     grade_no = GRADE_SOON[count]
     voice = _say("Я уже приготовил салфеточку!", "Слышишь? Это урчит мой животик.", "Один кусочек, и будет праздник!", "Держу за тебя лапки.")
     return (
         f"🐲 <b>Ещё 1 лид до Грейда {grade_no}</b>\n\n"
         f"{count} {plural_leads(count)}. {who or e(name)} — ещё 1 лид, и откроется Грейд {grade_no}.\n{voice}\n\n"
         f"<blockquote>{rate_line(grade_no)}\n"
-        f"Ставка за смену и бонус за каждый лид — с {GRADE_AT[grade_no]}-го лида</blockquote>"
+        f"Ставка за смену и цена каждого лида — с {GRADE_AT[grade_no]}-го лида</blockquote>"
     )
 
 

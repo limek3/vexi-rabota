@@ -82,8 +82,8 @@ class EventEngine:
         )
 
     async def _grade_soon(self, op: Operator, day: str, count: int, reconciled: bool = False) -> None:
-        """За 1 доведённый лид до ступени (5, 7, 10) — подсказка в чат. Только в текущей смене
-        и ровно на этом счёте: если уже 6+, «ещё 1 лид» устарело. Раз в день на ступень."""
+        """За 1 доведённый лид до ступени (3, 5, 7, 10, 13) — подсказка в чат. Только в текущей смене
+        и ровно на этом счёте: если ступень уже взята, «ещё 1 лид» устарело. Раз в день на ступень."""
         grade_no = messages.GRADE_SOON.get(count)
         if not grade_no or not self._is_today(day):
             return
@@ -173,14 +173,14 @@ class EventEngine:
         count = self.cache.op_day_count(op.id, day)
 
         # 1) Shift grade thresholds. Exact thresholds prevent false events if a bulk import jumps over several counts.
-        if count in (6, 8, 11):
-            grade_no = {6: "II", 8: "III", 11: "IV"}[count]
+        if count in messages.GRADE_BY_COUNT:
+            grade_no = messages.GRADE_BY_COUNT[count]
             await self._emit(
                 f"grade:{day}:{op.id}:{count}", "grade", messages.grade(op.name, count, who=self._who(op)),
                 {"operator_id": op.id, "operator_name": op.name, "day": day, "count": count, "grade": grade_no},
             )
 
-        # 1b) One lead before the next grade (5, 7, 10) — nudge in the chat.
+        # 1b) One lead before the next grade (3, 5, 7, 10, 13) — nudge in the chat.
         await self._grade_soon(op, day, count)
 
         # 2) Personal record: public only from 6+, and only first record break per operator per day.
@@ -275,9 +275,8 @@ class EventEngine:
             count = self.cache.op_day_count(op.id, day)
             if count <= 0:
                 continue
-            for threshold in (6, 8, 11):
+            for threshold, grade_no in messages.GRADE_BY_COUNT.items():
                 if count >= threshold:
-                    grade_no = {6: "II", 8: "III", 11: "IV"}[threshold]
                     await self._emit(
                         f"grade:{day}:{op.id}:{threshold}", "grade", messages.grade(op.name, threshold, who=self._who(op)),
                         {"operator_id": op.id, "operator_name": op.name, "day": day, "count": threshold, "grade": grade_no, "reconciled": True},
@@ -356,7 +355,7 @@ class EventEngine:
             op = self.ref.operators.get(op_id)
             if not op:
                 continue
-            for threshold in (6, 8, 11):
+            for threshold in messages.GRADE_BY_COUNT:
                 if count >= threshold:
                     out.append((f"grade:{day}:{op_id}:{threshold}", "grade", {"seeded": True}))
                 if count >= threshold - 1:

@@ -154,18 +154,23 @@ class Clock:
         return self.now
 
 
+def _legacy_tag(done_today: int) -> str:
+    """Прежний тег грейда (до шести грейдов) — только чтобы гонять механику тегов."""
+    return "Грейд IV" if done_today >= 11 else "Грейд III" if done_today >= 8 else "Грейд II" if done_today >= 6 else "Грейд I"
+
+
 def make_sync(store: FakeStore, tg: FakeTelegram, cache: MetricsCache, ops: dict[str, Operator],
               clock: Clock, alerts: list[str] | None = None) -> TagSync:
     async def on_problem(status: str, chat_id: int | None = None) -> None:
         if alerts is not None:
             alerts.append(status)
 
-    # механика синхронизации не зависит от того, откуда тег: эти тесты гоняют её на прежних тегах грейдов.
-    # Настоящие теги из Лавки и «не трогать чужое» — в test_shop_tags.py
+    # механика синхронизации не зависит от того, откуда тег: эти тесты гоняют её на прежних тегах грейдов
+    # (четыре ступени: 6 → II, 8 → III, 11 → IV). Настоящие теги из Лавки и «не трогать чужое» — в test_shop_tags.py
     return TagSync(
         store, tg, cache, lambda: ops, lambda _op: store.get_chat_id(), MSK,
         now=clock, clock=lambda: clock.t, on_rights_problem=on_problem, pause=0,
-        tag_for=lambda op_id: grade_tag(cache.op_day_count(op_id, local_today(MSK, clock.now))),
+        tag_for=lambda op_id: _legacy_tag(cache.op_day_count(op_id, local_today(MSK, clock.now))),
     )
 
 
@@ -180,21 +185,24 @@ def run(coro):
 # ── 7–10. Пороги грейдов ────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("count,tag", [
-    (0, "Грейд I"), (5, "Грейд I"),               # 7. 0–5
-    (6, "Грейд II"), (7, "Грейд II"),             # 8. 6–7
-    (8, "Грейд III"), (10, "Грейд III"),          # 9. 8–10
-    (11, "Грейд IV"), (25, "Грейд IV"),           # 10. 11+
+    (0, "Грейд I"), (3, "Грейд I"),               # 0–3
+    (4, "Грейд II"), (5, "Грейд II"),             # 4–5
+    (6, "Грейд III"), (7, "Грейд III"),           # 6–7
+    (8, "Грейд IV"), (10, "Грейд IV"),            # 8–10
+    (11, "Грейд V"), (13, "Грейд V"),             # 11–13
+    (14, "Грейд VI"), (25, "Грейд VI"),           # 14+
 ])
 def test_grade_thresholds(count: int, tag: str) -> None:
     assert grade_tag(count) == tag
 
 
 def test_tags_fit_telegram_limits() -> None:
-    for n in range(1, 5):
-        tag = grade_tag({1: 0, 2: 6, 3: 8, 4: 11}[n])
+    for n in range(1, 7):
+        tag = grade_tag({1: 0, 2: 4, 3: 6, 4: 8, 5: 11, 6: 14}[n])
+        assert tag == f"Грейд {['I', 'II', 'III', 'IV', 'V', 'VI'][n - 1]}"
         assert len(tag) <= 16
         assert all(ord(ch) < 0x2000 for ch in tag), "без эмодзи"
-    assert grade_for(5) == 1 and grade_for(6) == 2
+    assert grade_for(3) == 1 and grade_for(4) == 2 and grade_for(13) == 5 and grade_for(14) == 6
 
 
 def test_today_uses_app_timezone_not_utc() -> None:
@@ -269,7 +277,7 @@ def test_tag_changes_before_grade_message_and_goes_down() -> None:
         assert tg.tag(777) == "Грейд II"
         kinds = [k for k, _ in order]
         assert kinds.index("tag") < kinds.index("msg")
-        assert "Грейд II" in order[-1][1] and "6 лидов" in order[-1][1]
+        assert "Грейд III" in order[-1][1] and "6 лидов" in order[-1][1]
 
         for i in (6, 7):                                   # 7 → 8
             await engine.process_lead_change(lead(i, "done"))
@@ -714,7 +722,7 @@ def test_grade_notification_mentions_linked_operator() -> None:
         engine = EventEngine(db, cache, bot.ref, sender, on_operator_change=bot.on_operator_change, mention=bot.mention)  # type: ignore[arg-type]
         await engine.process_lead_change(lead(5, "done"))
         grade_msg = next(t for t in sent if "Новый Грейд" in t)
-        assert "@maria Мария Соколова переходит на Грейд II" in grade_msg
+        assert "@maria Мария Соколова переходит на Грейд III" in grade_msg
 
         # не привязан — просто имя, без @
         bot.tag_sync.links.clear()
@@ -728,19 +736,31 @@ def test_grade_notification_mentions_linked_operator() -> None:
 def test_grade_soon_text() -> None:
     from leadup_bot import messages
 
-    t = messages.grade_soon("Оленчук Борис", 5, who="@boris Оленчук Борис")
+    t = messages.grade_soon("Оленчук Борис", 3, who="@boris Оленчук Борис")
     assert t.startswith("🐲 <b>Ещё 1 лид до Грейда II</b>")
-    assert "5 лидов. @boris Оленчук Борис — ещё 1 лид, и откроется Грейд II." in t
-    assert "💰 230 ₽/ч + 75 ₽ за лид" in t
-    assert "Ещё 1 лид до Грейда III" in messages.grade_soon("x", 7) and "240 ₽/ч + 80 ₽" in messages.grade_soon("x", 7)
-    assert "Ещё 1 лид до Грейда IV" in messages.grade_soon("x", 10) and "260 ₽/ч + 90 ₽" in messages.grade_soon("x", 10)
+    assert "3 лида. @boris Оленчук Борис — ещё 1 лид, и откроется Грейд II." in t
+    assert "💰 130 ₽/ч · лид: Авто.ру столицы 120 ₽, 100 up 80 ₽, Авто.ру регионы 60 ₽" in t
+    assert "Ещё 1 лид до Грейда III" in messages.grade_soon("x", 5) and "160 ₽/ч" in messages.grade_soon("x", 5)
+    assert "Ещё 1 лид до Грейда IV" in messages.grade_soon("x", 7) and "столицы 150 ₽" in messages.grade_soon("x", 7)
+    assert "Ещё 1 лид до Грейда V" in messages.grade_soon("x", 10) and "190 ₽/ч" in messages.grade_soon("x", 10)
+    assert "Ещё 1 лид до Грейда VI" in messages.grade_soon("x", 13) and "столицы 186 ₽" in messages.grade_soon("x", 13)
+
+
+def test_grade_messages_for_all_six_grades() -> None:
+    from leadup_bot import messages
+
+    assert "4 лида. Иван переходит на Грейд II." in messages.grade("Иван", 4) and "До следующей ступени: 2 лида" in messages.grade("Иван", 4)
+    assert "До следующей ступени: 3 лида" in messages.grade("Иван", 8)
+    assert "11 лидов. Иван переходит на Грейд V." in messages.grade("Иван", 11)
+    top = messages.grade("Иван", 14)
+    assert top.startswith("👑 <b>Высший Грейд VI") and "Высшая ступень на сегодня достигнута." in top
 
 
 def test_only_title_is_bold_everywhere() -> None:
     from leadup_bot import messages
 
     texts = [
-        messages.grade("Иван", 6), messages.grade("Иван", 8), messages.grade("Иван", 11),
+        messages.grade("Иван", 4), messages.grade("Иван", 6), messages.grade("Иван", 8), messages.grade("Иван", 11), messages.grade("Иван", 14),
         messages.grade_soon("Иван", 5), messages.personal_record("Иван", 9, 7), messages.daily_plan("Иван", 6, 5.2),
         messages.operator_month_plan("Иван", 120, 110, "2026-09-23"), messages.group_month_plan("Альфа", 500, 480, "2026-09-30"),
         messages.team_month_plan("Отдел", 900, 880, "2026-09-23"), messages.group_record("Альфа", 60, 55),
@@ -766,21 +786,22 @@ def _soon_engine(today: str | None):
     return engine, cache, sent
 
 
-def test_fifth_done_lead_announces_one_more_to_grade_two() -> None:
+def test_third_done_lead_announces_one_more_to_grade_two() -> None:
     async def scenario() -> None:
         engine, cache, sent = _soon_engine(DAY)
-        cache.load([lead(i) for i in range(4)] + [lead(4, "work")])
-        await engine.process_lead_change(lead(4, "done"))            # 4 → 5
+        cache.load([lead(i) for i in range(2)] + [lead(2, "work")])
+        await engine.process_lead_change(lead(2, "done"))            # 2 → 3
         assert len(sent) == 1 and "Ещё 1 лид до Грейда II" in sent[0] and "@boris Оленчук Борис" in sent[0]
-        await engine.process_lead_change(lead(4, "done"))            # повтор — без дубля
+        await engine.process_lead_change(lead(2, "done"))            # повтор — без дубля
         assert len(sent) == 1
-        await engine.process_lead_change(lead(5, "done"))            # 5 → 6 — уже сам грейд
-        assert "Новый Грейд" in sent[-1] and len(sent) == 2
-        for i in (6, 7, 8, 9):                                        # 7 и 10 — подсказки к III и IV
+        await engine.process_lead_change(lead(3, "done"))            # 3 → 4 — уже сам грейд
+        assert "Новый Грейд II" in sent[-1] and len(sent) == 2
+        for i in range(4, 14):                                        # 5, 7, 10, 13 — подсказки к III–VI; 14 — высший
             await engine.process_lead_change(lead(i, "done"))
         titles = [t.split("\n")[0] for t in sent]
-        assert "🐲 <b>Ещё 1 лид до Грейда III</b>" in titles
-        assert "🐲 <b>Ещё 1 лид до Грейда IV</b>" in titles
+        for g in ("III", "IV", "V", "VI"):
+            assert f"🐲 <b>Ещё 1 лид до Грейда {g}</b>" in titles
+        assert any(t.startswith("👑 <b>Высший Грейд VI") for t in titles)
 
     run(scenario())
 
@@ -805,12 +826,12 @@ def test_grade_soon_not_for_other_days_or_downgrade() -> None:
 def test_grade_soon_reconciled_after_restart_only_if_still_actual() -> None:
     async def scenario() -> None:
         engine, cache, sent = _soon_engine(DAY)
-        cache.load([lead(i) for i in range(5)])
+        cache.load([lead(i) for i in range(3)])
         await engine.reconcile_day(DAY)
         assert len([t for t in sent if "Ещё 1 лид до Грейда II" in t]) == 1
 
         engine, cache, sent = _soon_engine(DAY)
-        cache.load([lead(i) for i in range(6)])                        # уже 6 — подсказка устарела
+        cache.load([lead(i) for i in range(4)])                        # уже 4 — подсказка устарела
         await engine.reconcile_day(DAY)
         assert not any("Ещё 1 лид" in t for t in sent)
 
@@ -852,7 +873,8 @@ def test_operator_events_go_to_his_team_and_team_events_to_all() -> None:
             await engine.process_lead_change(Lead(f"L{i}", f"{DAY}T10:{i:02d}", "op1", "g2", "done", f"{DAY}T10:{i:02d}:00Z"))
         grade = [t for title, t in sent if "Новый Грейд" in title]
         plan = [t for title, t in sent if "План дня закрыт" in title]
-        assert grade == [group_target("g2")] and plan == [group_target("g2")]
+        assert grade == [group_target("g2")] * 2, "Грейд II на 4-м лиде и Грейд III на 6-м"
+        assert plan == [group_target("g2")]
         assert engine.target_of({"day": DAY}) == TEAM, "события отдела — во все чаты"
         assert engine.target_of({"group_id": "g1"}) == group_target("g1")
 
